@@ -7,6 +7,7 @@ import {
   createCollection,
   dismissNextDialog,
   openHome,
+  openItem,
   rows,
   saveForm,
   PHOTO,
@@ -53,8 +54,7 @@ test.describe('items', () => {
 
   test('edits an item', async ({ page }) => {
     await addItem(page, { title: 'Charizard', description: 'Old text', photo: PHOTO });
-    await itemRow(page, 'Charizard').click();
-    await expect(page.getByRole('heading', { name: 'Charizard' })).toBeVisible();
+    await openItem(page, 'Charizard');
     await page.getByRole('button', { name: 'Edit' }).click();
 
     await expect(page.getByLabel('Title')).toHaveValue('Charizard');
@@ -73,8 +73,7 @@ test.describe('items', () => {
 
   test('adds a photo to an existing item', async ({ page }) => {
     await addItem(page, { title: 'Mew' });
-    await itemRow(page, 'Mew').click();
-    await expect(page.getByRole('heading', { name: 'Mew' })).toBeVisible();
+    await openItem(page, 'Mew');
     await page.getByRole('button', { name: 'Edit' }).click();
     await choosePhoto(page);
     await saveForm(page);
@@ -85,7 +84,7 @@ test.describe('items', () => {
   test('deletes an item after confirming', async ({ page }) => {
     await addItem(page, { title: 'Charizard' });
     await addItem(page, { title: 'Pikachu' });
-    await itemRow(page, 'Charizard').click();
+    await openItem(page, 'Charizard');
 
     const cancelled = dismissNextDialog(page);
     await page.getByRole('button', { name: 'Delete item' }).click();
@@ -106,8 +105,7 @@ test.describe('items', () => {
     }
     await expect(rows(page)).toHaveText([/Ánorith/, /Card 2/, /Card 10/, /Charizard/, /pikachu/]);
 
-    await itemRow(page, 'Card 10').click();
-    await expect(page.getByRole('heading', { name: 'Card 10' })).toBeVisible();
+    await openItem(page, 'Card 10');
     await page.getByRole('button', { name: 'Edit' }).click();
     await page.getByLabel('Title').fill('Zubat');
     await saveForm(page);
@@ -144,7 +142,7 @@ test.describe('items', () => {
     const big = { name: 'big.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') };
 
     await addItem(page, { title: 'Poster', photo: big });
-    await itemRow(page, 'Poster').click();
+    await openItem(page, 'Poster');
 
     const photo = page.getByRole('img', { name: 'Photo of Poster' });
     await expect(photo).toBeVisible();
