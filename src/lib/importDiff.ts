@@ -1,8 +1,9 @@
-import type { Collection, Item, StoreChanges } from '../data/types';
+import type { Collection, CustomField, Item, StoreChanges } from '../data/types';
 import type { CollectionArchive } from './archive';
+import { cleanValues, itemImageIds, sameFields, sameValue, sameValues } from './fields';
 
 /** An item field that can differ between this device and an import file. */
-export type ChangedField = 'title' | 'description' | 'tags' | 'photo';
+export type ChangedField = 'title' | 'description' | 'values' | 'photo';
 
 /** An item that exists both on this device and in the file, with different contents. */
 export interface ItemChange {
@@ -17,13 +18,18 @@ export interface ItemChange {
   localIsNewer: boolean;
 }
 
-/** How the collection's own name and photo differ between this device and the file. */
+/** How the collection's own name, photo and fields differ between this device and the file. */
 export interface DetailsChange {
   local: Collection;
   incoming: Collection;
   nameChanged: boolean;
   photoChanged: boolean;
-  /** True when this device's name/photo were edited after the file's; the user then picks. */
+  /**
+   * True when the custom fields differ in any way: added, removed, renamed, retyped, reordered or
+   * with different list entries.
+   */
+  fieldsChanged: boolean;
+  /** True when this device's details were edited after the file's; the user then picks. */
   localIsNewer: boolean;
 }
 
@@ -34,7 +40,7 @@ export interface ImportReview {
   /** Every item of the matching collection on this device (empty for a new collection). */
   localItems: Item[];
   incoming: Collection;
-  /** Name/photo differences, or null when they are the same (or the collection is new). */
+  /** Name/photo/field differences, or null when they are the same (or the collection is new). */
   details: DetailsChange | null;
   /** Items in the file that are not on this device. */
   added: Item[];
@@ -54,22 +60,11 @@ export interface ImportChoices {
    * `localIsNewer` is true; every other changed item takes the file's version.
    */
   keepLocalItemIds: ReadonlySet<string>;
-  /** True keeps this device's name and photo. Only honoured when `details.localIsNewer` is true. */
+  /**
+   * True keeps this device's name, photo and fields. Only honoured when `details.localIsNewer` is
+   * true.
+   */
   keepLocalDetails: boolean;
-}
-
-/**
- * Checks whether two tag lists hold the same tags, ignoring order.
- * @param a First list of normalized tags.
- * @param b Second list of normalized tags.
- * @returns True when both hold exactly the same tags.
- */
-function sameTags(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  const set = new Set(a);
-  return b.every((tag) => set.has(tag));
 }
 
 /**
@@ -86,8 +81,8 @@ function changedFields(local: Item, incoming: Item): ChangedField[] {
   if ((local.description ?? null) !== (incoming.description ?? null)) {
     fields.push('description');
   }
-  if (!sameTags(local.tags, incoming.tags)) {
-    fields.push('tags');
+  if (!sameValues(local.values, incoming.values)) {
+    fields.push('values');
   }
   if (local.imageId !== incoming.imageId) {
     fields.push('photo');
@@ -141,13 +136,15 @@ export function reviewImport(
 
   const nameChanged = local.collection.name !== archive.collection.name;
   const photoChanged = local.collection.imageId !== archive.collection.imageId;
+  const fieldsChanged = !sameFields(local.collection.fields, archive.collection.fields);
   const details: DetailsChange | null =
-    nameChanged || photoChanged
+    nameChanged || photoChanged || fieldsChanged
       ? {
           local: local.collection,
           incoming: archive.collection,
           nameChanged,
           photoChanged,
+          fieldsChanged,
           localIsNewer: local.collection.updatedAt > archive.collection.updatedAt,
         }
       : null;
@@ -165,11 +162,32 @@ export function reviewImport(
 }
 
 /**
+ * Names the custom fields whose values differ between two versions of an item.
+ * @param local This device's version.
+ * @param incoming The file's version.
+ * @param fields The fields to name them by; differing values of fields not in the list are
+ * reported as "other fields".
+ * @returns Field names, in field order, followed by "other fields" when needed.
+ */
+function changedValueNames(local: Item, incoming: Item, fields: CustomField[]): string[] {
+  const ids = new Set([...Object.keys(local.values), ...Object.keys(incoming.values)]);
+  const names: string[] = [];
+  for (const field of fields) {
+    if (ids.delete(field.id) && !sameValue(local.values[field.id], incoming.values[field.id])) {
+      names.push(field.name);
+    }
+  }
+  const otherChanged = [...ids].some((id) => !sameValue(local.values[id], incoming.values[id]));
+  return otherChanged ? [...names, 'other fields'] : names;
+}
+
+/**
  * Describes how an item differs between this device and the file, one line per changed field.
  * @param change The changed item.
- * @returns Lines such as `Title: "Old" → "New"`, `Tags: +rare, −common`, `Photo changed`.
+ * @param fields The custom fields of the file's collection, used to name changed values.
+ * @returns Lines such as `Title: "Old" → "New"`, `Fields changed: Year`, `Photo changed`.
  */
-export function describeItemChange(change: ItemChange): string[] {
+export function describeItemChange(change: ItemChange, fields: CustomField[]): string[] {
   const { local, incoming } = change;
   return change.fields.map((field) => {
     switch (field) {
@@ -180,11 +198,8 @@ export function describeItemChange(change: ItemChange): string[] {
           return 'Description added';
         }
         return incoming.description ? 'Description changed' : 'Description removed';
-      case 'tags': {
-        const added = incoming.tags.filter((tag) => !local.tags.includes(tag)).map((tag) => `+${tag}`);
-        const removed = local.tags.filter((tag) => !incoming.tags.includes(tag)).map((tag) => `−${tag}`);
-        return `Tags: ${[...added, ...removed].join(', ')}`;
-      }
+      case 'values':
+        return `Fields changed: ${changedValueNames(local, incoming, fields).join(', ')}`;
       case 'photo':
         if (!local.imageId) {
           return 'Photo added';
@@ -214,7 +229,10 @@ export function defaultImportChoices(review: ImportReview): ImportChoices {
  * @param archive The parsed import file the review was made from.
  * @param choices What the user decided.
  * @returns The changes to commit in one transaction: records to write with the file's ids and
- * timestamps, items to delete, photos to add, and photos that nothing refers to any more.
+ * timestamps, items to delete, photos to add, and photos that nothing refers to any more. Items
+ * whose values do not fit the collection's resulting fields (for example when this device's
+ * fields are kept but the file's items are taken, or pick list entries this device does not have)
+ * lose those values.
  */
 export function planImport(
   review: ImportReview,
@@ -236,26 +254,37 @@ export function planImport(
   ];
   const deleteItemIds = choices.removeLocalOnly ? review.localOnly.map((item) => item.id) : [];
 
-  const imagesBefore = new Set<string>();
-  const finalCollection = putCollections[0] ?? review.local;
+  const finalCollection = putCollections[0] ?? review.local ?? archive.collection;
+  const finalFields = finalCollection.fields;
   const finalItems = new Map(review.localItems.map((item) => [item.id, item]));
-  for (const record of [review.local, ...review.localItems]) {
-    if (record?.imageId) {
-      imagesBefore.add(record.imageId);
-    }
-  }
   for (const item of putItems) {
     finalItems.set(item.id, item);
   }
   for (const id of deleteItemIds) {
     finalItems.delete(id);
   }
-  const imagesAfter = new Set<string>();
-  for (const record of [finalCollection, ...finalItems.values()]) {
-    if (record?.imageId) {
-      imagesAfter.add(record.imageId);
+  for (const item of finalItems.values()) {
+    const values = cleanValues(item.values, finalFields);
+    if (!sameValues(values, item.values)) {
+      const fitted = { ...item, values };
+      finalItems.set(item.id, fitted);
+      const index = putItems.findIndex((candidate) => candidate.id === item.id);
+      if (index >= 0) {
+        putItems[index] = fitted;
+      } else {
+        putItems.push(fitted);
+      }
     }
   }
+
+  const imagesBefore = new Set<string>([
+    ...(review.local?.imageId ? [review.local.imageId] : []),
+    ...review.localItems.flatMap((item) => itemImageIds(item, review.local?.fields ?? [])),
+  ]);
+  const imagesAfter = new Set<string>([
+    ...(finalCollection.imageId ? [finalCollection.imageId] : []),
+    ...[...finalItems.values()].flatMap((item) => itemImageIds(item, finalFields)),
+  ]);
 
   const putImages = [...imagesAfter]
     .filter((id) => !imagesBefore.has(id))

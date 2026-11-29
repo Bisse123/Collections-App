@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 
-import type { Collection, Item, StoredImage } from '../data/types';
-import { normalizeTags } from './tags';
+import type { Collection, CustomField, FieldValue, Item, StoredImage } from '../data/types';
+import { cleanOptions, cleanValue, isFieldType, isSelectType } from './fields';
 
 /** Value of `format` in `collection.json`; identifies files made by this app. */
 export const ARCHIVE_FORMAT = 'collections-app/collection';
@@ -33,7 +33,7 @@ export interface CollectionArchive {
   collection: Collection;
   /** The items; each one's `collectionId` is `collection.id`. */
   items: Item[];
-  /** Every photo referenced by the collection or its items, by image id. */
+  /** Every photo referenced by the collection, its items or their image fields, by image id. */
   images: Map<string, StoredImage>;
 }
 
@@ -61,7 +61,7 @@ function imagePath(imageId: string, image: StoredImage): string {
 
 /**
  * Packs a collection, its items and their photos into a ZIP file: `collection.json` plus an
- * `images/` folder.
+ * `images/` folder. Image field values are written as paths into that folder.
  * @param archive The collection to pack. Every image id it references must be in `images`.
  * @returns The ZIP file's bytes.
  * @throws ArchiveError when a referenced photo is missing from `images`.
@@ -95,6 +95,12 @@ export function buildArchive(archive: CollectionArchive): Uint8Array {
       id: collection.id,
       name: collection.name,
       image: pathFor(collection.imageId),
+      fields: collection.fields.map((field) => ({
+        id: field.id,
+        name: field.name,
+        type: field.type,
+        ...(isSelectType(field.type) ? { options: field.options ?? [] } : {}),
+      })),
       createdAt: collection.createdAt,
       updatedAt: collection.updatedAt,
     },
@@ -102,8 +108,15 @@ export function buildArchive(archive: CollectionArchive): Uint8Array {
       id: item.id,
       title: item.title,
       description: item.description,
-      tags: item.tags,
       image: pathFor(item.imageId),
+      values: Object.fromEntries(
+        collection.fields
+          .filter((field) => item.values[field.id] !== undefined)
+          .map((field) => {
+            const value = item.values[field.id];
+            return [field.id, field.type === 'image' ? pathFor(String(value)) : value];
+          }),
+      ),
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     })),
@@ -169,9 +182,60 @@ function expectTime(value: unknown, what: string): number {
 }
 
 /**
+ * Checks whether a field value from a file holds nothing: blank text or an empty list.
+ * @param value The raw value.
+ * @returns True for whitespace-only strings and empty arrays.
+ */
+function isBlank(value: unknown): boolean {
+  return (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && value.length === 0);
+}
+
+/**
+ * Reads a collection's custom field list.
+ * @param value The `fields` value of the collection; a missing list means no fields.
+ * @returns The fields, with trimmed names. Select fields get their entries tidied (see
+ * `cleanOptions`); other fields have none.
+ * @throws ArchiveError when the list, a field's id, name, type or entry list is invalid, or an id
+ * or name (ignoring case) is used twice.
+ */
+function readFields(value: unknown): CustomField[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new ArchiveError('The file is damaged: the field list is invalid.');
+  }
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  return value.map((rawValue, index) => {
+    const what = `field ${index + 1}`;
+    const raw = expectObject(rawValue, what);
+    const id = expectId(raw.id, what);
+    const name = expectText(raw.name, `the name of ${what}`);
+    if (!isFieldType(raw.type)) {
+      throw new ArchiveError(`The file is damaged: ${what} has an unknown type.`);
+    }
+    if (ids.has(id) || names.has(name.toLowerCase())) {
+      throw new ArchiveError(`The file is damaged: ${what} appears twice.`);
+    }
+    ids.add(id);
+    names.add(name.toLowerCase());
+    if (!isSelectType(raw.type)) {
+      return { id, name, type: raw.type };
+    }
+    if (raw.options !== undefined && !Array.isArray(raw.options)) {
+      throw new ArchiveError(`The file is damaged: the list of ${what} is invalid.`);
+    }
+    return { id, name, type: raw.type, options: cleanOptions(raw.options ?? []) };
+  });
+}
+
+/**
  * Reads a collection export made by `buildArchive`.
  * @param bytes The ZIP file's contents.
- * @returns The collection, items and photos in the file. Tags are normalized and text trimmed.
+ * @returns The collection, items and photos in the file. Text is trimmed, and values for fields the
+ * collection does not have, blank text values and multi select entries missing from the field's
+ * list are dropped.
  * @throws ArchiveError when the file is not a ZIP, is not a collection export, was made by a newer
  * version of the app, or is damaged.
  */
@@ -231,6 +295,7 @@ export function parseArchive(bytes: Uint8Array): CollectionArchive {
     id: expectId(rawCollection.id, 'the collection'),
     name: expectText(rawCollection.name, 'the collection name'),
     imageId: readImage(rawCollection.image, 'the collection'),
+    fields: readFields(rawCollection.fields),
     createdAt: expectTime(rawCollection.createdAt, 'the collection'),
     updatedAt: expectTime(rawCollection.updatedAt, 'the collection'),
   };
@@ -250,8 +315,26 @@ export function parseArchive(bytes: Uint8Array): CollectionArchive {
     if (raw.description !== null && raw.description !== undefined && typeof raw.description !== 'string') {
       throw new ArchiveError(`The file is damaged: the description of ${what} is invalid.`);
     }
-    if (!Array.isArray(raw.tags) || raw.tags.some((tag) => typeof tag !== 'string')) {
-      throw new ArchiveError(`The file is damaged: the tags of ${what} are invalid.`);
+    if (raw.values !== undefined && (typeof raw.values !== 'object' || raw.values === null || Array.isArray(raw.values))) {
+      throw new ArchiveError(`The file is damaged: the field values of ${what} are invalid.`);
+    }
+    const rawValues = (raw.values ?? {}) as Record<string, unknown>;
+    const values: Record<string, FieldValue> = {};
+    for (const field of collection.fields) {
+      const rawFieldValue = rawValues[field.id];
+      if (rawFieldValue === undefined || rawFieldValue === null) {
+        continue;
+      }
+      if (field.type === 'image') {
+        values[field.id] = readImage(rawFieldValue, `"${field.name}" of ${what}`)!;
+        continue;
+      }
+      const fieldValue = cleanValue(field, rawFieldValue);
+      if (fieldValue !== null) {
+        values[field.id] = fieldValue;
+      } else if (!isBlank(rawFieldValue)) {
+        throw new ArchiveError(`The file is damaged: the value of "${field.name}" in ${what} is invalid.`);
+      }
     }
     return {
       id,
@@ -259,7 +342,7 @@ export function parseArchive(bytes: Uint8Array): CollectionArchive {
       title: expectText(raw.title, `the title of ${what}`),
       description: typeof raw.description === 'string' ? raw.description.trim() || null : null,
       imageId: readImage(raw.image, what),
-      tags: normalizeTags(raw.tags as string[]),
+      values,
       createdAt: expectTime(raw.createdAt, what),
       updatedAt: expectTime(raw.updatedAt, what),
     };

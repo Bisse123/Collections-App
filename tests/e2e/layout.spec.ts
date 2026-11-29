@@ -82,6 +82,21 @@ test.describe('layout', () => {
     expect((await boxes(rows(page), 3))[0].width).toBeCloseTo(180, 0);
   });
 
+  test('forms stay narrow and keep their buttons in the header on wide screens', async ({ page }) => {
+    await page.setViewportSize(LANDSCAPE);
+    await openHome(page);
+    await page.getByRole('button', { name: 'New collection' }).click();
+
+    const name = (await page.getByLabel('Name', { exact: true }).boundingBox())!;
+    const photo = (await page.getByRole('button', { name: 'Add photo' }).boundingBox())!;
+    const create = (await page.getByRole('button', { name: 'Create' }).boundingBox())!;
+    expect(name.width).toBeLessThanOrEqual(640 - 32);
+    expect(name.x).toBeGreaterThan((LANDSCAPE.width - 640) / 2 - 1);
+    expect(photo.width).toBeLessThanOrEqual(320);
+    expect(create.y).toBeLessThan(name.y);
+    expect(create.x).toBeGreaterThan(name.x + name.width);
+  });
+
   test('landscape shows items in fixed-width columns; portrait in one full-width column', async ({ page }) => {
     await page.setViewportSize(LANDSCAPE);
     await openHome(page);

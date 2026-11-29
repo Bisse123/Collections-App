@@ -2,24 +2,26 @@ import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 
+import { Chip } from '../../components/Chip';
 import { EmptyState } from '../../components/EmptyState';
 import { Fab } from '../../components/Fab';
-import { TagChip } from '../../components/TagChip';
-import { TagFilterSheet } from '../../components/TagFilterSheet';
+import { HeaderActions } from '../../components/HeaderActions';
+import { headerBack } from '../../components/HeaderBack';
 import { Thumbnail } from '../../components/Thumbnail';
 import { getCollection, listItems } from '../../data/collections';
 import { exportCollection } from '../../data/importExport';
 import type { Collection, Item } from '../../data/types';
 import { useGridLayout } from '../../hooks/useGridLayout';
 import { describeError } from '../../lib/errors';
-import { countTags, filterItems, type TagMatchMode } from '../../lib/tags';
+import { filterItems, itemSummary, searchChoices } from '../../lib/fields';
 import { showMessage } from '../../platform/dialogs';
 import { saveFile } from '../../platform/files';
 import { colors, spacing, tileWidths } from '../../theme';
 import { styles } from '../../styles/screens/collection.styles';
 
 /**
- * One collection's items, with a text search, tag filters, and Export and Edit buttons. Portrait
+ * One collection's items, with a text search and Export and Edit buttons. The search covers titles,
+ * descriptions and custom field values, or only the fields the user ticks under "Fields". Portrait
  * windows list the items in one full-width column; landscape windows show as many fixed-width
  * columns as fit.
  * @returns The screen element.
@@ -31,9 +33,8 @@ export default function CollectionScreen() {
   const [items, setItems] = useState<Item[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState('');
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [matchMode, setMatchMode] = useState<TagMatchMode>('any');
-  const [tagSheetOpen, setTagSheetOpen] = useState(false);
+  const [scope, setScope] = useState<string[]>([]);
+  const [scopeOpen, setScopeOpen] = useState(false);
   const layout = useGridLayout({
     tileWidth: tileWidths.item,
     gap: spacing.sm,
@@ -52,8 +53,8 @@ export default function CollectionScreen() {
           setCollection(loadedCollection);
           setItems(loadedItems);
           setLoaded(true);
-          const existingTags = new Set(loadedItems.flatMap((item) => item.tags));
-          setSelectedTags((current) => current.filter((tag) => existingTags.has(tag)));
+          const keys = new Set(searchChoices(loadedCollection?.fields ?? []).map((choice) => choice.key));
+          setScope((current) => current.filter((key) => keys.has(key)));
         },
         (error) => showMessage('Could not load this collection', describeError(error, 'loading')),
       );
@@ -72,17 +73,24 @@ export default function CollectionScreen() {
     }
   };
 
-  const tagCounts = useMemo(() => countTags(items), [items]);
+  const choices = useMemo(() => searchChoices(collection?.fields ?? []), [collection]);
   const visibleItems = useMemo(
-    () => filterItems(items, selectedTags, matchMode, query),
-    [items, selectedTags, matchMode, query],
+    () => filterItems(items, query, collection?.fields ?? [], scope),
+    [items, query, collection, scope],
   );
-  const isFiltering = selectedTags.length > 0 || query.trim().length > 0;
+  const isFiltering = query.trim().length > 0;
+  const scopeNames = choices.filter((choice) => scope.includes(choice.key)).map((choice) => choice.name);
 
-  const toggleTag = (tag: string) => {
-    setSelectedTags((current) =>
-      current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag],
-    );
+  /**
+   * Ticks or unticks a field in the search scope.
+   * @param key The field's scope key.
+   * @returns Nothing. Updates the scope, keeping it in display order.
+   */
+  const toggleScope = (key: string) => {
+    setScope((current) => {
+      const next = current.includes(key) ? current.filter((candidate) => candidate !== key) : [...current, key];
+      return choices.map((choice) => choice.key).filter((candidate) => next.includes(candidate));
+    });
   };
 
   const header = (
@@ -91,56 +99,52 @@ export default function CollectionScreen() {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search titles and descriptions"
+          placeholder="Search items"
           placeholderTextColor={colors.textMuted}
           clearButtonMode="while-editing"
           style={styles.search}
         />
-        {tagCounts.length > 0 && (
-          <Pressable
-            onPress={() => setTagSheetOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Filter by tag"
-            style={({ pressed }) => [
-              styles.tagButton,
-              selectedTags.length > 0 && styles.tagButtonActive,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={[styles.tagButtonText, selectedTags.length > 0 && styles.tagButtonTextActive]}>
-              {selectedTags.length > 0 ? `Tags · ${selectedTags.length}` : 'Tags'}
-            </Text>
-          </Pressable>
-        )}
+        <Pressable
+          onPress={() => setScopeOpen((open) => !open)}
+          accessibilityRole="button"
+          accessibilityLabel="Choose fields to search"
+          aria-expanded={scopeOpen}
+          style={({ pressed }) => [
+            styles.scopeButton,
+            scope.length > 0 && styles.scopeButtonActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={[styles.scopeButtonText, scope.length > 0 && styles.scopeButtonTextActive]}>
+            {scope.length > 0 ? `Fields · ${scope.length}` : 'Fields'}
+          </Text>
+        </Pressable>
       </View>
-      {selectedTags.length > 0 && (
-        <View style={styles.selectedTags}>
-          {selectedTags.map((tag) => (
-            <TagChip key={tag} label={tag} selected removable onPress={() => toggleTag(tag)} />
-          ))}
+      {scopeOpen && (
+        <View style={styles.scopePanel}>
+          <Text style={styles.scopeHint}>
+            Search only in the ticked fields. With none ticked, every field except images and yes/no
+            fields is searched.
+          </Text>
+          <View style={styles.scopeChoices}>
+            {choices.map((choice) => (
+              <Chip
+                key={choice.key}
+                label={choice.name}
+                checked={scope.includes(choice.key)}
+                onPress={() => toggleScope(choice.key)}
+              />
+            ))}
+          </View>
         </View>
       )}
-      {selectedTags.length > 0 && (
-        <View style={styles.filterBar}>
-          {selectedTags.length > 1 ? (
-            <View style={styles.segment}>
-              {(['any', 'all'] as const).map((mode) => (
-                <Pressable
-                  key={mode}
-                  onPress={() => setMatchMode(mode)}
-                  style={[styles.segmentOption, matchMode === mode && styles.segmentOptionActive]}
-                >
-                  <Text style={[styles.segmentText, matchMode === mode && styles.segmentTextActive]}>
-                    {mode === 'any' ? 'Match any' : 'Match all'}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : (
-            <View />
-          )}
-          <Pressable onPress={() => setSelectedTags([])} hitSlop={8} accessibilityRole="button">
-            <Text style={styles.clear}>Clear tags</Text>
+      {scope.length > 0 && (
+        <View style={styles.scopeSummary}>
+          <Text style={styles.scopeSummaryText} numberOfLines={2}>
+            Searching only in {scopeNames.join(', ')}
+          </Text>
+          <Pressable onPress={() => setScope([])} hitSlop={8} accessibilityRole="button">
+            <Text style={styles.link}>Search all fields</Text>
           </Pressable>
         </View>
       )}
@@ -157,19 +161,17 @@ export default function CollectionScreen() {
       <Stack.Screen
         options={{
           title: collection?.name ?? '',
+          headerLeft: headerBack('/'),
           headerRight: () => (
-            <View style={styles.headerButtons}>
-              <Pressable hitSlop={8} onPress={handleExportPress} accessibilityRole="button">
-                <Text style={styles.headerButton}>Export</Text>
-              </Pressable>
-              <Pressable
-                hitSlop={8}
-                accessibilityRole="button"
-                onPress={() => router.push({ pathname: '/collection-form', params: { id: collectionId } })}
-              >
-                <Text style={styles.headerButton}>Edit</Text>
-              </Pressable>
-            </View>
+            <HeaderActions
+              actions={[
+                { label: 'Export', onPress: handleExportPress },
+                {
+                  label: 'Edit',
+                  onPress: () => router.push({ pathname: '/collection-form', params: { id: collectionId } }),
+                },
+              ]}
+            />
           ),
         }}
       />
@@ -187,10 +189,15 @@ export default function CollectionScreen() {
           !loaded ? undefined : items.length === 0 ? (
             <EmptyState title="Nothing here yet" message="Tap + to add the first item." />
           ) : (
-            <EmptyState title="No matches" message="Try other tags or a different search." />
+            <EmptyState
+              title="No matches"
+              message={scope.length > 0 ? 'Try a different search or other fields.' : 'Try a different search.'}
+            />
           )
         }
-        renderItem={({ item }) => (
+        renderItem={({ item }) => {
+          const summary = itemSummary(item, collection?.fields ?? []);
+          return (
           <Pressable
             style={({ pressed }) => [styles.row, layout.landscape && styles.rowLandscape, pressed && styles.pressed]}
             onPress={() => router.push(`/item/${item.id}`)}
@@ -202,33 +209,21 @@ export default function CollectionScreen() {
               <Text style={styles.title} numberOfLines={1}>
                 {item.title}
               </Text>
-              {item.description ? (
+              {summary ? (
                 <Text style={styles.description} numberOfLines={1}>
-                  {item.description}
+                  {summary}
                 </Text>
               ) : null}
-              {item.tags.length > 0 && (
-                <Text style={styles.tags} numberOfLines={1}>
-                  {item.tags.map((tag) => `#${tag}`).join('  ')}
-                </Text>
-              )}
             </View>
           </Pressable>
-        )}
+          );
+        }}
       />
       <Fab
         label="Add item"
         onPress={() =>
           router.push({ pathname: '/item-form', params: { collectionId } })
         }
-      />
-      <TagFilterSheet
-        visible={tagSheetOpen}
-        tagCounts={tagCounts}
-        selectedTags={selectedTags}
-        onToggleTag={toggleTag}
-        onClear={() => setSelectedTags([])}
-        onClose={() => setTagSheetOpen(false)}
       />
     </View>
   );

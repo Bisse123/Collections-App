@@ -2,7 +2,7 @@ import { StyleSheet } from 'react-native';
 
 import { colors, radius, spacing } from '../../theme';
 
-/** Styles for `TagChip`. */
+/** Styles for `Chip`. */
 export const styles = StyleSheet.create({
   chip: {
     paddingHorizontal: spacing.md,

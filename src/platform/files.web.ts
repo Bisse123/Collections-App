@@ -1,3 +1,5 @@
+import type { PickedFile } from './files';
+
 /**
  * Offers a file to the user. On touch devices that can share files (most phones) this opens the
  * share sheet, so the file can go to Files, Drive, AirDrop, a chat and so on. Everywhere else, or
@@ -37,10 +39,10 @@ export async function saveFile(fileName: string, bytes: Uint8Array, mimeType: st
  * Lets the user choose one file with the browser's file picker and reads it. Must be called
  * directly from a tap or click, or mobile browsers block the picker.
  * @param accept File types to offer, as in an HTML `accept` attribute (e.g. `.zip`).
- * @returns The file's contents, or null when the user cancels. In browsers that do not report a
- * cancel, the promise stays pending instead.
+ * @returns The file's name and contents, or null when the user cancels. In browsers that do not
+ * report a cancel, the promise stays pending instead.
  */
-export function pickFile(accept: string): Promise<Uint8Array | null> {
+export function pickFile(accept: string): Promise<PickedFile | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -53,7 +55,7 @@ export function pickFile(accept: string): Promise<Uint8Array | null> {
         resolve(null);
         return;
       }
-      file.arrayBuffer().then((buffer) => resolve(new Uint8Array(buffer)), reject);
+      file.arrayBuffer().then((buffer) => resolve({ name: file.name, bytes: new Uint8Array(buffer) }), reject);
     });
     input.addEventListener('cancel', () => {
       input.remove();

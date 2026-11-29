@@ -4,6 +4,7 @@ import { FlatList, Pressable, Text, View } from 'react-native';
 
 import { EmptyState } from '../components/EmptyState';
 import { Fab } from '../components/Fab';
+import { HeaderActions } from '../components/HeaderActions';
 import { Thumbnail } from '../components/Thumbnail';
 import { listCollectionSummaries } from '../data/collections';
 import { prepareImport, setPendingImport } from '../data/importExport';
@@ -11,12 +12,12 @@ import type { CollectionSummary } from '../data/types';
 import { useGridLayout } from '../hooks/useGridLayout';
 import { describeError } from '../lib/errors';
 import { showMessage } from '../platform/dialogs';
-import { pickFile } from '../platform/files';
+import { pickFile, type PickedFile } from '../platform/files';
 import { styles } from '../styles/screens/home.styles';
 import { spacing, tileWidths } from '../theme';
 
-/** File types offered when importing a collection. */
-const IMPORT_FILE_TYPES = '.zip,application/zip,application/x-zip-compressed';
+/** File types offered when importing: collection exports, and CSV files from other apps. */
+const IMPORT_FILE_TYPES = '.zip,application/zip,application/x-zip-compressed,.csv,text/csv';
 
 /**
  * Pads a list with empty cells so its last row is full, which keeps a stretched tile on its own in
@@ -31,7 +32,8 @@ function fillLastRow(collections: CollectionSummary[], columns: number): (Collec
 }
 
 /**
- * Home screen: a grid of all collections, with an Import button. Tap a collection to open it,
+ * Home screen: a grid of all collections, with an Import button that takes a collection export
+ * or a CSV file. Tap a collection to open it,
  * long-press to edit it. Portrait windows show two stretched tiles per row; landscape windows show
  * as many fixed-size tiles as fit.
  * @returns The screen element.
@@ -65,18 +67,18 @@ export default function CollectionsScreen() {
   );
 
   const handleImportPress = async () => {
-    let bytes: Uint8Array | null;
+    let file: PickedFile | null;
     try {
-      bytes = await pickFile(IMPORT_FILE_TYPES);
+      file = await pickFile(IMPORT_FILE_TYPES);
     } catch (error) {
       showMessage('Could not import', describeError(error, 'opening the file'));
       return;
     }
-    if (!bytes) {
+    if (!file) {
       return;
     }
     try {
-      setPendingImport(await prepareImport(bytes));
+      setPendingImport(await prepareImport(file));
       router.push('/import-review');
     } catch (error) {
       showMessage('Could not import', describeError(error, 'reading the file'));
@@ -87,11 +89,7 @@ export default function CollectionsScreen() {
     <View style={styles.screen}>
       <Stack.Screen
         options={{
-          headerRight: () => (
-            <Pressable onPress={handleImportPress} hitSlop={8} accessibilityRole="button">
-              <Text style={styles.headerButton}>Import</Text>
-            </Pressable>
-          ),
+          headerRight: () => <HeaderActions actions={[{ label: 'Import', onPress: handleImportPress }]} />,
         }}
       />
       <FlatList
@@ -106,7 +104,7 @@ export default function CollectionsScreen() {
           loaded ? (
             <EmptyState
               title="No collections yet"
-              message="Tap + to start your first collection — cards, plants, vinyl, anything. Or import one you exported earlier."
+              message="Tap + to start your first collection — cards, plants, vinyl, anything. Or import one you exported earlier, or a CSV file from another app."
             />
           ) : undefined
         }

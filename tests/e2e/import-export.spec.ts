@@ -17,14 +17,14 @@ import {
 } from './helpers';
 
 /**
- * Sets up a collection with three items (one with a photo, one with tags) and exports it.
+ * Sets up a collection with three items (one with a description, one with a photo) and exports it.
  * @param page The page, showing the home screen.
  * @returns The collection's id, the exported file and its parsed contents. The page ends on the
  * collection screen.
  */
 async function createAndExport(page: Page) {
   const id = await createCollection(page, 'Cards', PHOTO);
-  await addItem(page, { title: 'Alpha', description: 'First', tags: ['rare', 'a, b & c'] });
+  await addItem(page, { title: 'Alpha', description: 'First' });
   await addItem(page, { title: 'Beta' });
   await addItem(page, { title: 'Gamma', photo: PHOTO });
   const file = await exportOpenCollection(page);
@@ -64,7 +64,7 @@ test.describe('export', () => {
     await openHome(page);
   });
 
-  test('exports a ZIP with the collection, its items, tags and photos', async ({ page }) => {
+  test('exports a ZIP with the collection, its items and photos', async ({ page }) => {
     const { id, file, archive } = await createAndExport(page);
 
     expect(file.name).toBe('Cards.collection.zip');
@@ -72,7 +72,7 @@ test.describe('export', () => {
     expect(archive.collection.name).toBe('Cards');
     expect(archive.collection.imageId).not.toBeNull();
     expect(archive.items.map((item) => item.title).sort()).toEqual(['Alpha', 'Beta', 'Gamma']);
-    expect(itemByTitle(archive, 'Alpha')).toMatchObject({ description: 'First', tags: ['rare', 'a, b & c'] });
+    expect(itemByTitle(archive, 'Alpha')).toMatchObject({ description: 'First' });
     expect(itemByTitle(archive, 'Gamma').imageId).not.toBeNull();
     expect(archive.images.size).toBe(2);
     for (const image of archive.images.values()) {
@@ -104,7 +104,7 @@ test.describe('import', () => {
 
     await expect(other).toHaveURL(new RegExp(`/collection/${id}$`));
     await expect(rows(other)).toHaveCount(3);
-    await expect(other.getByRole('link', { name: 'Alpha' })).toContainText('#rare  #a, b & c');
+    await expect(other.getByRole('link', { name: 'Alpha' })).toContainText('First');
     await expect(other.getByRole('link', { name: 'Gamma' }).locator('img')).toBeVisible();
 
     await openHome(other);
@@ -132,9 +132,9 @@ test.describe('import', () => {
       ...archive,
       collection: { ...archive.collection, name: 'Cards v2', updatedAt: later },
       items: [
-        { ...alpha, title: 'Alpha (graded)', tags: ['rare', 'psa 9'], updatedAt: later },
+        { ...alpha, title: 'Alpha (graded)', description: 'Graded PSA 9', updatedAt: later },
         itemByTitle(archive, 'Beta'),
-        { ...alpha, id: 'new-item-delta', title: 'Delta', tags: [], description: null, createdAt: later, updatedAt: later },
+        { ...alpha, id: 'new-item-delta', title: 'Delta', description: null, createdAt: later, updatedAt: later },
       ],
     });
     await openHome(page);
@@ -147,7 +147,7 @@ test.describe('import', () => {
     await expect(visibleText(page, 'Delta')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Changed items (1)' })).toBeVisible();
     await expect(visibleText(page, 'Title: "Alpha" → "Alpha (graded)"')).toBeVisible();
-    await expect(visibleText(page, 'Tags: +psa 9, −a, b & c')).toBeVisible();
+    await expect(visibleText(page, 'Description changed')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Only on this device (1)' })).toBeVisible();
     await expect(visibleText(page, 'Gamma')).toBeVisible();
     await expect(visibleText(page, '1 item unchanged.')).toBeVisible();
@@ -241,6 +241,76 @@ test.describe('import', () => {
       expect(roundTripped.images.get(imageId)?.bytes).toEqual(image.bytes);
     }
     await other.context().close();
+  });
+
+  test('imports a CSV file from the old app as a new collection with custom fields', async ({ page }) => {
+    const csv = [
+      '"Stempel nr";"Motiv";"Designer";"Bemærkinger"',
+      '"COL1365";"I Love Chocolate";"Marianne Design";"Passer sammen med Dies COL1365"',
+      '"COL1343";"Cool Dude,\r\nHandy Man";"Marianne Design";""',
+      '"CLBP51";"Dråbe mønster";"Crea Nest";""',
+    ].join('\r\n');
+    const utf8 = new TextEncoder().encode(`﻿${csv}`);
+    const doubleEncoded = new TextEncoder().encode(String.fromCharCode(...utf8));
+
+    await chooseImportFile(page, 'Stempler.csv', doubleEncoded, 'text/csv');
+    await expect(visibleText(page, 'New collection from a CSV file')).toBeVisible();
+    await expect(page.getByLabel('Collection name')).toHaveValue('Stempler');
+    await expect(
+      page.getByRole('radiogroup', { name: 'Type of Motiv' }).getByRole('radio', { name: 'Multi-line text' }),
+    ).toBeChecked();
+    await expect(
+      page.getByRole('radiogroup', { name: 'Type of Bemærkinger' }).getByRole('radio', { name: 'Single-line text' }),
+    ).toBeChecked();
+
+    await page.getByRole('radiogroup', { name: 'Title column' }).getByRole('radio', { name: 'Motiv' }).click();
+    await expect(page.getByRole('radiogroup', { name: 'Type of Stempel nr' })).toBeVisible();
+    await expect(page.getByRole('radiogroup', { name: 'Type of Motiv' })).toHaveCount(0);
+    await expect(visibleText(page, 'Dråbe mønster')).toBeVisible();
+    await page.getByLabel('Collection name').fill('Mine stempler');
+    await page.getByRole('button', { name: 'Import collection' }).click();
+
+    await expect(page).toHaveURL(/\/collection\/[0-9a-f-]{36}$/);
+    await expect(visibleText(page, 'Mine stempler')).toBeVisible();
+    await expect(rows(page)).toHaveText([/Cool Dude, Handy Man/, /Dråbe mønster/, /I Love Chocolate/]);
+    await page.getByRole('link', { name: 'Dråbe mønster' }).click();
+    await expect(visibleText(page, 'Stempel nr')).toBeVisible();
+    await expect(visibleText(page, 'CLBP51')).toBeVisible();
+    await expect(visibleText(page, 'Crea Nest')).toBeVisible();
+  });
+
+  test('lets each CSV column become a field of a chosen type', async ({ page }) => {
+    const csv = [
+      'Stempel nr;Motiv;Designer;Antal',
+      'COL1365;I Love Chocolate;Marianne Design;2',
+      '"COL1343";"Cool Dude,\nHandy Man";"Marianne Design";"mange"',
+      'CLBP51;Dråbe mønster;Crea Nest;1',
+    ].join('\n');
+
+    await chooseImportFile(page, 'Stempler.csv', new TextEncoder().encode(csv), 'text/csv');
+    const motiv = page.getByRole('radiogroup', { name: 'Type of Motiv' });
+    await expect(motiv.getByRole('radio', { name: 'Multi-line text' })).toBeChecked();
+    await expect(page.getByRole('radiogroup', { name: 'Type of Designer' }).getByRole('radio', { name: 'Single-line text' })).toBeChecked();
+    await expect(motiv.getByRole('radio', { name: 'Image' })).toHaveCount(0);
+
+    await motiv.getByRole('radio', { name: 'Multi select' }).click();
+    await expect(visibleText(page, /^4 entries in the list · 3 of 3 items have a value\. Each line/)).toBeVisible();
+    await page.getByRole('radiogroup', { name: 'Type of Designer' }).getByRole('radio', { name: 'Single select' }).click();
+    await expect(visibleText(page, '2 entries in the list · 3 of 3 items have a value.')).toBeVisible();
+    await page.getByRole('radiogroup', { name: 'Type of Antal' }).getByRole('radio', { name: 'Number' }).click();
+    await expect(visibleText(page, /1 cell is not a number and will be left empty/)).toBeVisible();
+    await page.getByRole('button', { name: 'Import collection' }).click();
+
+    await expect(page).toHaveURL(/\/collection\/[0-9a-f-]{36}$/);
+    await page.getByRole('link', { name: 'COL1343' }).click();
+    await expect(page.getByRole('heading', { name: 'COL1343' })).toBeVisible();
+    for (const text of ['Cool Dude', 'Handy Man', 'Marianne Design']) {
+      await expect(visibleText(page, text)).toBeVisible();
+    }
+    await page.goBack();
+    await page.getByRole('button', { name: 'Edit' }).click();
+    await expect(page.getByRole('button', { name: 'Remove Crea Nest from Designer' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove Dråbe mønster from Motiv' })).toBeVisible();
   });
 
   test('rejects a file that is not a collection export', async ({ page }) => {

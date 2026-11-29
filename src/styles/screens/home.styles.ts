@@ -7,11 +7,6 @@ export const styles = StyleSheet.create({
   screen: {
     flex: 1,
   },
-  headerButton: {
-    color: colors.accent,
-    fontSize: 16,
-    paddingHorizontal: spacing.sm,
-  },
   list: {
     padding: spacing.lg,
     paddingBottom: 120,
