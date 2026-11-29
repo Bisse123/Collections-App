@@ -18,7 +18,6 @@ export const PHOTO: UploadFile = { name: 'photo.png', mimeType: 'image/png', buf
 export interface NewItem {
   title: string;
   description?: string;
-  tags?: string[];
   photo?: UploadFile;
 }
 
@@ -128,7 +127,7 @@ export async function createCollection(page: Page, name: string, photo?: UploadF
 /**
  * Adds an item from the collection screen.
  * @param page The page, showing a collection.
- * @param item The item's fields. Tags are typed one at a time and confirmed with Enter.
+ * @param item The item's fields.
  * @returns Resolves once the page is back on the collection screen showing the item.
  */
 export async function addItem(page: Page, item: NewItem): Promise<void> {
@@ -137,28 +136,12 @@ export async function addItem(page: Page, item: NewItem): Promise<void> {
   if (item.description) {
     await page.getByLabel('Description').fill(item.description);
   }
-  for (const tag of item.tags ?? []) {
-    await addTag(page, tag);
-  }
   if (item.photo) {
     await choosePhoto(page, item.photo);
   }
   await saveForm(page);
   await expect(page.getByRole('button', { name: 'Add item' })).toBeVisible();
   await expect(visibleText(page, item.title)).toBeVisible();
-}
-
-/**
- * Types a tag into the item form's tag field and confirms it with Enter.
- * @param page The page, showing the item form.
- * @param tag The tag text.
- * @returns Resolves once the tag chip is shown.
- */
-export async function addTag(page: Page, tag: string): Promise<void> {
-  const field = page.getByLabel('New tag');
-  await field.fill(tag);
-  await field.press('Enter');
-  await expect(visibleText(page, `${tag.toLowerCase()}  ×`)).toBeVisible();
 }
 
 /**
@@ -212,10 +195,30 @@ export async function exportOpenCollection(
  * @param page The page, showing the home screen.
  * @param name The file name to give the file.
  * @param bytes The file's contents.
+ * @param mimeType The file's MIME type.
  * @returns Resolves once the file has been handed to the picker.
  */
-export async function chooseImportFile(page: Page, name: string, bytes: Uint8Array): Promise<void> {
+export async function chooseImportFile(
+  page: Page,
+  name: string,
+  bytes: Uint8Array,
+  mimeType = 'application/zip',
+): Promise<void> {
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Import' }).click();
-  await (await chooser).setFiles({ name, mimeType: 'application/zip', buffer: Buffer.from(bytes) });
+  await (await chooser).setFiles({ name, mimeType, buffer: Buffer.from(bytes) });
+}
+
+/**
+ * Adds a custom field in the open collection form.
+ * @param page The page, showing the collection form.
+ * @param name The field's name.
+ * @param typeLabel The type as the picker labels it, e.g. "Number" or "Yes / no".
+ * @returns Resolves once the field is in the field list.
+ */
+export async function addField(page: Page, name: string, typeLabel: string): Promise<void> {
+  await page.getByLabel('New field name').fill(name);
+  await page.getByRole('radiogroup', { name: 'Field type' }).getByRole('radio', { name: typeLabel, exact: true }).click();
+  await page.getByRole('button', { name: '+ Add field' }).click();
+  await expect(page.getByRole('button', { name: `Remove field ${name}` })).toBeVisible();
 }

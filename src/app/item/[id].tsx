@@ -1,34 +1,41 @@
 import { Image } from 'expo-image';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 
 import { EmptyState } from '../../components/EmptyState';
-import { TagChip } from '../../components/TagChip';
-import { deleteItem, getItem } from '../../data/collections';
-import type { Item } from '../../data/types';
+import { FieldValueView } from '../../components/FieldValueView';
+import { HeaderActions } from '../../components/HeaderActions';
+import { goBack, headerBack } from '../../components/HeaderBack';
+import { deleteItem, getCollection, getItem } from '../../data/collections';
+import type { CustomField, Item } from '../../data/types';
 import { useImageUrl } from '../../hooks/useImageUrl';
 import { showSaveError } from '../../lib/errors';
 import { confirmAsync } from '../../platform/dialogs';
 import { styles } from '../../styles/screens/item.styles';
 
 /**
- * Full view of one item: image, title, description and tags, with edit and delete.
+ * Full view of one item: photo, title, description and custom field values, with Delete and Edit
+ * in the header.
  * @returns The screen element.
  */
 export default function ItemScreen() {
   const { id: itemId } = useLocalSearchParams<{ id: string }>();
 
   const [item, setItem] = useState<Item | null>(null);
+  const [fields, setFields] = useState<CustomField[]>([]);
   const [loaded, setLoaded] = useState(false);
   const imageUrl = useImageUrl(item?.imageId ?? null);
+  const parent = item ? `/collection/${item.collectionId}` : '/';
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      getItem(itemId).then((loadedItem) => {
+      getItem(itemId).then(async (loadedItem) => {
+        const collection = loadedItem ? await getCollection(loadedItem.collectionId) : null;
         if (active) {
           setItem(loadedItem);
+          setFields(collection?.fields ?? []);
           setLoaded(true);
         }
       });
@@ -44,7 +51,7 @@ export default function ItemScreen() {
     }
     const confirmed = await confirmAsync({
       title: `Delete "${item.title}"?`,
-      message: 'This permanently deletes the item and its photo.',
+      message: 'This permanently deletes the item and its photos.',
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -53,9 +60,15 @@ export default function ItemScreen() {
     }
     try {
       await deleteItem(item.id);
-      router.back();
+      goBack(parent);
     } catch (error) {
       showSaveError(error);
+    }
+  };
+
+  const handleEdit = () => {
+    if (item) {
+      router.push({ pathname: '/item-form', params: { collectionId: item.collectionId, itemId: item.id } });
     }
   };
 
@@ -68,21 +81,20 @@ export default function ItemScreen() {
       <Stack.Screen
         options={{
           title: '',
+          headerLeft: headerBack(parent),
           headerRight: () => (
-            <Pressable
-              hitSlop={8}
-              accessibilityRole="button"
-              disabled={!item}
-              onPress={() =>
-                item &&
-                router.push({
-                  pathname: '/item-form',
-                  params: { collectionId: item.collectionId, itemId: item.id },
-                })
-              }
-            >
-              <Text style={styles.headerButton}>Edit</Text>
-            </Pressable>
+            <HeaderActions
+              actions={[
+                {
+                  label: 'Delete',
+                  accessibilityLabel: 'Delete item',
+                  onPress: handleDelete,
+                  destructive: true,
+                  disabled: !item,
+                },
+                { label: 'Edit', onPress: handleEdit, disabled: !item },
+              ]}
+            />
           ),
         }}
       />
@@ -100,21 +112,14 @@ export default function ItemScreen() {
           <Text style={styles.title} accessibilityRole="header">
             {item.title}
           </Text>
-          {item.tags.length > 0 && (
-            <View style={styles.tagRow}>
-              {item.tags.map((tag) => (
-                <TagChip key={tag} label={tag} />
+          {item.description ? <Text style={styles.description}>{item.description}</Text> : null}
+          {fields.length > 0 && (
+            <View style={styles.fields}>
+              {fields.map((field) => (
+                <FieldValueView key={field.id} field={field} value={item.values[field.id]} />
               ))}
             </View>
           )}
-          {item.description ? <Text style={styles.description}>{item.description}</Text> : null}
-          <Pressable
-            onPress={handleDelete}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.deleteText}>Delete item</Text>
-          </Pressable>
         </>
       )}
     </ScrollView>

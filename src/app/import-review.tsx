@@ -1,13 +1,17 @@
 import { router, Stack } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { EmptyState } from '../components/EmptyState';
-import { applyImport, getPendingImport, setPendingImport } from '../data/importExport';
+import { goBack, headerBack } from '../components/HeaderBack';
+import { applyImport, getPendingImport, setPendingImport, updateCsvImport } from '../data/importExport';
 import { showSaveError } from '../lib/errors';
+import { CSV_FIELD_TYPES, describeCsvFields, type CsvFieldReport } from '../lib/csvImport';
+import type { FieldType } from '../data/types';
 import { defaultImportChoices, describeItemChange, type ImportChoices } from '../lib/importDiff';
 import { confirmAsync } from '../platform/dialogs';
 import { styles } from '../styles/screens/importReview.styles';
+import { colors } from '../theme';
 
 /**
  * Formats a timestamp for showing when something was last edited.
@@ -25,6 +29,36 @@ function formatTime(time: number): string {
  */
 function itemCount(count: number): string {
   return `${count} ${count === 1 ? 'item' : 'items'}`;
+}
+
+/**
+ * Describes what importing a CSV column as a field will give.
+ * @param report The column's report, from `describeCsvFields`.
+ * @param type The type chosen for the column.
+ * @param rowCount How many items the file has.
+ * @returns A sentence such as "25 entries in the list · 116 of 116 items have one", followed by a
+ * warning about cells that will be left empty when there are any.
+ */
+function csvFieldSummary(report: CsvFieldReport, type: FieldType, rowCount: number): string {
+  const parts: string[] = [];
+  if (report.entries !== null) {
+    parts.push(`${report.entries} ${report.entries === 1 ? 'entry' : 'entries'} in the list`);
+  }
+  parts.push(
+    type === 'boolean'
+      ? `${report.filled} of ${rowCount} items say yes`
+      : `${report.filled} of ${rowCount} items have a value`,
+  );
+  let summary = parts.join(' · ') + '.';
+  if (type === 'multiSelect') {
+    summary += ' Each line of a cell becomes a separate entry.';
+  }
+  if (report.unreadable > 0) {
+    const what =
+      type === 'number' ? 'a number' : type === 'date' ? 'a date' : 'yes or no';
+    summary += ` ${report.unreadable} ${report.unreadable === 1 ? 'cell is' : 'cells are'} not ${what} and will be left empty.`;
+  }
+  return summary;
 }
 
 /**
@@ -93,11 +127,12 @@ function VersionPicker({
 
 /**
  * Review screen for an import: shows what the chosen file would add, change and remove, lets the
- * user decide, then saves. Reads the import prepared by the home screen's Import button.
+ * user decide, then saves. Reads the import prepared by the home screen's Import button. For a CSV
+ * file it also asks for the collection name and which column holds the item titles.
  * @returns The screen element.
  */
 export default function ImportReviewScreen() {
-  const [prepared] = useState(getPendingImport);
+  const [prepared, setPrepared] = useState(getPendingImport);
   const [choices, setChoices] = useState<ImportChoices | null>(() =>
     prepared ? defaultImportChoices(prepared.review) : null,
   );
@@ -106,13 +141,14 @@ export default function ImportReviewScreen() {
   if (!prepared || !choices) {
     return (
       <>
-        <Stack.Screen options={{ title: 'Import collection' }} />
+        <Stack.Screen options={{ title: 'Import collection', headerLeft: headerBack('/') }} />
         <EmptyState title="Nothing to import" message="Choose a file with Import on the home screen." />
       </>
     );
   }
 
-  const { review } = prepared;
+  const { review, csv } = prepared;
+  const canImport = !saving && (!csv || csv.options.name.trim().length > 0);
   const isUpToDate =
     review.local !== null &&
     !review.details &&
@@ -133,7 +169,7 @@ export default function ImportReviewScreen() {
   const handleImport = async () => {
     if (isUpToDate) {
       setPendingImport(null);
-      router.back();
+      goBack('/');
       return;
     }
     if (choices.removeLocalOnly && review.localOnly.length > 0) {
@@ -158,13 +194,31 @@ export default function ImportReviewScreen() {
     }
   };
 
+  /**
+   * Changes the CSV import's choices and rebuilds the preview.
+   * @param options The choices to change; the rest stay as they are.
+   * @returns Nothing. Does nothing for a collection export.
+   */
+  const setCsvOptions = (options: Partial<NonNullable<typeof csv>['options']>) => {
+    if (csv) {
+      setPrepared(updateCsvImport(prepared, { ...csv.options, ...options }));
+    }
+  };
+
   const buttonLabel = isUpToDate ? 'Done' : review.local ? 'Update collection' : 'Import collection';
 
   return (
     <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
-      <Stack.Screen options={{ title: 'Import collection' }} />
+      <Stack.Screen options={{ title: 'Import collection', headerLeft: headerBack('/') }} />
 
-      {review.local === null ? (
+      {csv ? (
+        <View style={styles.intro}>
+          <Text style={styles.heading}>New collection from a CSV file</Text>
+          <Text style={styles.body}>
+            {`Importing adds a new collection with ${itemCount(review.added.length)}. Every item gets a new id.`}
+          </Text>
+        </View>
+      ) : review.local === null ? (
         <View style={styles.intro}>
           <Text style={styles.heading}>{review.incoming.name}</Text>
           <Text style={styles.body}>
@@ -182,6 +236,93 @@ export default function ImportReviewScreen() {
         </View>
       )}
 
+      {csv && (
+        <>
+          <Section title="Collection name">
+            <TextInput
+              value={csv.options.name}
+              onChangeText={(name) => setCsvOptions({ name })}
+              accessibilityLabel="Collection name"
+              placeholder="Required"
+              placeholderTextColor={colors.textMuted}
+              style={styles.input}
+            />
+          </Section>
+          <Section title="Item title">
+            <Text style={styles.muted}>Pick the column that names each item. The other columns become custom fields.</Text>
+            <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Title column">
+              {csv.source.columns.map((column, index) => {
+                const selected = csv.options.titleColumn === index;
+                return (
+                  <Pressable
+                    key={column}
+                    onPress={() => setCsvOptions({ titleColumn: index })}
+                    accessibilityRole="radio"
+                    aria-checked={selected}
+                    style={[styles.chip, selected && styles.chipSelected]}
+                  >
+                    <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{column}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Section>
+          <Section title={`Custom fields (${review.incoming.fields.length})`}>
+            {review.incoming.fields.length === 0 ? (
+              <Text style={styles.muted}>None. The file only has a title column.</Text>
+            ) : (
+              <>
+                <Text style={styles.muted}>
+                  Pick what kind of field each column becomes. Single and multi select fields get a
+                  list of every value found in the column.
+                </Text>
+                {describeCsvFields(csv.source, csv.options).map((report) => {
+                  const column = csv.source.columns[report.column];
+                  const type = csv.options.fieldTypes[report.column];
+                  return (
+                    <View key={column} style={styles.csvField}>
+                      <Text style={styles.csvFieldName}>{column}</Text>
+                      <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={`Type of ${column}`}>
+                        {CSV_FIELD_TYPES.map((option) => {
+                          const selected = option.type === type;
+                          return (
+                            <Pressable
+                              key={option.type}
+                              onPress={() =>
+                                setCsvOptions({
+                                  fieldTypes: csv.options.fieldTypes.map((current, index) =>
+                                    index === report.column ? option.type : current,
+                                  ),
+                                })
+                              }
+                              accessibilityRole="radio"
+                              aria-checked={selected}
+                              style={[styles.chip, selected && styles.chipSelected]}
+                            >
+                              <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{option.label}</Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      <Text style={report.unreadable > 0 ? styles.warning : styles.muted}>
+                        {csvFieldSummary(report, type, csv.source.rows.length)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </>
+            )}
+          </Section>
+          <Section title="First items">
+            {review.added.slice(0, 3).map((item) => (
+              <Text key={item.id} style={styles.listItem} numberOfLines={1}>
+                {item.title}
+              </Text>
+            ))}
+          </Section>
+        </>
+      )}
+
       {review.details && (
         <Section title="Collection details">
           {review.details.nameChanged && (
@@ -190,6 +331,11 @@ export default function ImportReviewScreen() {
             </Text>
           )}
           {review.details.photoChanged && <Text style={styles.body}>Photo changed</Text>}
+          {review.details.fieldsChanged && (
+            <Text style={styles.body}>
+              {`Custom fields: ${review.details.local.fields.map((field) => field.name).join(', ') || 'none'} → ${review.details.incoming.fields.map((field) => field.name).join(', ') || 'none'}`}
+            </Text>
+          )}
           {review.details.localIsNewer && (
             <VersionPicker
               keepLocal={choices.keepLocalDetails}
@@ -217,7 +363,7 @@ export default function ImportReviewScreen() {
           {review.changed.map((change) => (
             <View key={change.local.id} style={styles.card} testID={`changed-${change.local.id}`}>
               <Text style={styles.cardTitle}>{change.incoming.title}</Text>
-              {describeItemChange(change).map((line) => (
+              {describeItemChange(change, review.incoming.fields).map((line) => (
                 <Text key={line} style={styles.cardLine}>
                   {line}
                 </Text>
@@ -284,9 +430,9 @@ export default function ImportReviewScreen() {
 
       <Pressable
         onPress={handleImport}
-        disabled={saving}
+        disabled={!canImport}
         accessibilityRole="button"
-        style={({ pressed }) => [styles.button, saving && styles.buttonDisabled, pressed && styles.pressed]}
+        style={({ pressed }) => [styles.button, !canImport && styles.buttonDisabled, pressed && styles.pressed]}
       >
         <Text style={styles.buttonText}>{saving ? 'Importing…' : buttonLabel}</Text>
       </Pressable>

@@ -40,7 +40,7 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
 }
 
 /**
- * Opens the browser database, creating or upgrading its tables when needed.
+ * Opens the browser database, creating its tables the first time.
  * @returns The open database.
  */
 function openDatabase(): Promise<IDBDatabase> {
@@ -107,7 +107,7 @@ export function createIndexedDbStore(): CollectionStore {
     read<ImageRecord | undefined>(IMAGES, (store) => store.get(id));
 
   return {
-    async listCollections() {
+    listCollections() {
       return read<Collection[]>(COLLECTIONS, (store) => store.getAll());
     },
 
@@ -115,7 +115,7 @@ export function createIndexedDbStore(): CollectionStore {
       return (await read<Collection | undefined>(COLLECTIONS, (store) => store.get(id))) ?? null;
     },
 
-    async listItems(collectionId) {
+    listItems(collectionId) {
       return read<Item[]>(ITEMS, (store) => store.index(ITEMS_BY_COLLECTION).getAll(collectionId));
     },
 

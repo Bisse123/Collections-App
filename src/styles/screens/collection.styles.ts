@@ -2,19 +2,10 @@ import { StyleSheet } from 'react-native';
 
 import { colors, radius, spacing, tileWidths } from '../../theme';
 
-/** Styles for the collection screen (item list, search and tag filters). */
+/** Styles for the collection screen (item list and search). */
 export const styles = StyleSheet.create({
   screen: {
     flex: 1,
-  },
-  headerButtons: {
-    flexDirection: 'row',
-    gap: spacing.lg,
-    paddingHorizontal: spacing.sm,
-  },
-  headerButton: {
-    color: colors.accent,
-    fontSize: 16,
   },
   list: {
     padding: spacing.lg,
@@ -40,7 +31,7 @@ export const styles = StyleSheet.create({
     fontSize: 16,
     color: colors.text,
   },
-  tagButton: {
+  scopeButton: {
     justifyContent: 'center',
     paddingHorizontal: spacing.md,
     backgroundColor: colors.surface,
@@ -48,53 +39,49 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.sm,
   },
-  tagButtonActive: {
+  scopeButtonActive: {
     backgroundColor: colors.accent,
     borderColor: colors.accent,
   },
-  tagButtonText: {
+  scopeButtonText: {
     fontSize: 15,
     fontWeight: '600',
     color: colors.text,
   },
-  tagButtonTextActive: {
+  scopeButtonTextActive: {
     color: colors.surface,
   },
-  selectedTags: {
+  scopePanel: {
+    gap: spacing.sm,
+    padding: spacing.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+  },
+  scopeHint: {
+    fontSize: 13,
+    color: colors.textMuted,
+  },
+  scopeChoices: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
-  filterBar: {
+  scopeSummary: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.md,
   },
-  segment: {
-    flexDirection: 'row',
-    backgroundColor: colors.placeholder,
-    borderRadius: radius.pill,
-    padding: 2,
-  },
-  segmentOption: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-  },
-  segmentOptionActive: {
-    backgroundColor: colors.surface,
-  },
-  segmentText: {
+  scopeSummaryText: {
+    flex: 1,
     fontSize: 13,
     color: colors.textMuted,
   },
-  segmentTextActive: {
-    color: colors.text,
-    fontWeight: '600',
-  },
-  clear: {
-    color: colors.accent,
+  link: {
     fontSize: 14,
+    color: colors.accent,
   },
   resultCount: {
     fontSize: 13,
@@ -136,9 +123,5 @@ export const styles = StyleSheet.create({
   description: {
     fontSize: 14,
     color: colors.textMuted,
-  },
-  tags: {
-    fontSize: 13,
-    color: colors.accent,
   },
 });

@@ -3,7 +3,6 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   acceptNextDialog,
   addItem,
-  addTag,
   choosePhoto,
   createCollection,
   dismissNextDialog,
@@ -31,52 +30,19 @@ test.describe('items', () => {
   });
 
   test('adds an item with every field', async ({ page }) => {
-    await addItem(page, {
-      title: 'Charizard',
-      description: 'Base set, holo',
-      tags: ['Rare', 'a, b & c'],
-      photo: PHOTO,
-    });
+    await addItem(page, { title: 'Charizard', description: 'Base set, holo', photo: PHOTO });
 
     const row = itemRow(page, 'Charizard');
     await expect(row).toContainText('Base set, holo');
-    await expect(row).toContainText('#rare  #a, b & c');
     await expect(row.locator('img')).toBeVisible();
 
     await row.click();
     await expect(page.getByRole('heading', { name: 'Charizard' })).toBeVisible();
     await expect(visibleText(page, 'Base set, holo')).toBeVisible();
-    await expect(visibleText(page, 'rare')).toBeVisible();
-    await expect(visibleText(page, 'a, b & c')).toBeVisible();
     await expect(page.getByRole('img', { name: 'Photo of Charizard' })).toBeVisible();
 
     await openHome(page);
     await expect(page.getByRole('link', { name: 'Cards' })).toContainText('1 item');
-  });
-
-  test('a typed tag is only added when confirmed', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add item' }).click();
-    await page.getByLabel('Title').fill('Pikachu');
-    await page.getByLabel('New tag').fill('draft');
-    await page.getByLabel('Title').click();
-
-    await expect(page.getByLabel('New tag')).toHaveValue('draft');
-    await expect(visibleText(page, 'draft  ×')).toHaveCount(0);
-
-    await page.getByLabel('New tag').press('Enter');
-    await expect(visibleText(page, 'draft  ×')).toBeVisible();
-    await expect(page.getByLabel('New tag')).toHaveValue('');
-  });
-
-  test('suggests tags already used in the collection', async ({ page }) => {
-    await addItem(page, { title: 'Charizard', tags: ['holo'] });
-    await page.getByRole('button', { name: 'Add item' }).click();
-    await page.getByLabel('Title').fill('Blastoise');
-    await visibleText(page, '+ holo').click();
-    await expect(visibleText(page, 'holo  ×')).toBeVisible();
-    await saveForm(page);
-
-    await expect(itemRow(page, 'Blastoise')).toContainText('#holo');
   });
 
   test('cannot save an item without a title', async ({ page }) => {
@@ -86,22 +52,19 @@ test.describe('items', () => {
   });
 
   test('edits an item', async ({ page }) => {
-    await addItem(page, { title: 'Charizard', description: 'Old text', tags: ['rare', 'holo'], photo: PHOTO });
+    await addItem(page, { title: 'Charizard', description: 'Old text', photo: PHOTO });
     await itemRow(page, 'Charizard').click();
+    await expect(page.getByRole('heading', { name: 'Charizard' })).toBeVisible();
     await page.getByRole('button', { name: 'Edit' }).click();
 
     await expect(page.getByLabel('Title')).toHaveValue('Charizard');
     await page.getByLabel('Title').fill('Charizard (graded)');
     await page.getByLabel('Description').fill('New text');
-    await visibleText(page, 'holo  ×').click();
-    await addTag(page, 'psa 9');
     await page.getByRole('button', { name: 'Remove photo' }).click();
     await saveForm(page);
 
     await expect(page.getByRole('heading', { name: 'Charizard (graded)' })).toBeVisible();
     await expect(visibleText(page, 'New text')).toBeVisible();
-    await expect(visibleText(page, 'psa 9')).toBeVisible();
-    await expect(visibleText(page, 'holo')).toHaveCount(0);
     await expect(page.getByRole('img', { name: 'Photo of Charizard (graded)' })).toHaveCount(0);
 
     await page.reload();
@@ -111,6 +74,7 @@ test.describe('items', () => {
   test('adds a photo to an existing item', async ({ page }) => {
     await addItem(page, { title: 'Mew' });
     await itemRow(page, 'Mew').click();
+    await expect(page.getByRole('heading', { name: 'Mew' })).toBeVisible();
     await page.getByRole('button', { name: 'Edit' }).click();
     await choosePhoto(page);
     await saveForm(page);
@@ -136,29 +100,34 @@ test.describe('items', () => {
     await expect(itemRow(page, 'Charizard')).toHaveCount(0);
   });
 
-  test('searches items and filters them by tag', async ({ page }) => {
-    await addItem(page, { title: 'Charizard', description: 'fire', tags: ['holo', 'rare'] });
-    await addItem(page, { title: 'Blastoise', tags: ['holo'] });
-    await addItem(page, { title: 'Pikachu', tags: ['common'] });
+  test('lists items alphabetically by title, numbers by value', async ({ page }) => {
+    for (const title of ['pikachu', 'Card 10', 'Ánorith', 'Charizard', 'Card 2']) {
+      await addItem(page, { title });
+    }
+    await expect(rows(page)).toHaveText([/Ánorith/, /Card 2/, /Card 10/, /Charizard/, /pikachu/]);
 
-    await page.getByPlaceholder('Search titles and descriptions').fill('fire');
+    await itemRow(page, 'Card 10').click();
+    await expect(page.getByRole('heading', { name: 'Card 10' })).toBeVisible();
+    await page.getByRole('button', { name: 'Edit' }).click();
+    await page.getByLabel('Title').fill('Zubat');
+    await saveForm(page);
+    await page.goBack();
+    await expect(rows(page)).toHaveText([/Ánorith/, /Card 2/, /Charizard/, /pikachu/, /Zubat/]);
+  });
+
+  test('searches items by title and description', async ({ page }) => {
+    await addItem(page, { title: 'Charizard', description: 'fire' });
+    await addItem(page, { title: 'Blastoise' });
+    await addItem(page, { title: 'Pikachu' });
+
+    await page.getByPlaceholder('Search items').fill('fire');
     await expect(rows(page)).toHaveText([/Charizard/]);
-    await page.getByPlaceholder('Search titles and descriptions').fill('');
+    await expect(visibleText(page, 'Showing 1 of 3')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Filter by tag' }).click();
-    await page.getByPlaceholder('Search tags').fill('ho');
-    await expect(page.getByRole('checkbox')).toHaveText([/holo/]);
-    await page.getByRole('checkbox', { name: /holo/ }).click();
-    await expect(page.getByRole('checkbox', { name: /holo/ })).toBeChecked();
-    await page.getByPlaceholder('Search tags').fill('zzz');
-    await expect(visibleText(page, 'No tags match “zzz”')).toBeVisible();
-    await page.getByRole('button', { name: 'Done' }).click();
+    await page.getByPlaceholder('Search items').fill('zzz');
+    await expect(visibleText(page, 'No matches')).toBeVisible();
 
-    await expect(page.getByRole('button', { name: 'Filter by tag' })).toHaveText('Tags · 1');
-    await expect(rows(page)).toHaveText([/Blastoise/, /Charizard/]);
-    await expect(visibleText(page, 'Showing 2 of 3')).toBeVisible();
-
-    await visibleText(page, 'holo  ×').click();
+    await page.getByPlaceholder('Search items').fill('');
     await expect(rows(page)).toHaveCount(3);
   });
 

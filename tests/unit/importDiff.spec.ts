@@ -7,7 +7,12 @@ import {
   reviewImport,
   type ImportChoices,
 } from '../../src/lib/importDiff';
+import type { CustomField } from '../../src/data/types';
 import { fakeImage, makeArchive, makeCollection, makeItem } from '../support/fixtures';
+
+const YEAR: CustomField = { id: 'f-year', name: 'Year', type: 'number' };
+const BACK: CustomField = { id: 'f-back', name: 'Back', type: 'image' };
+const SETS: CustomField = { id: 'f-sets', name: 'Sets', type: 'multiSelect', options: ['x', 'y'] };
 
 const FILE_WINS: ImportChoices = {
   removeLocalOnly: false,
@@ -59,11 +64,23 @@ test.describe('import review', () => {
     expect(review.added).toHaveLength(0);
   });
 
-  test('ignores tag order and timestamps when comparing', () => {
-    const local = { collection: makeCollection(), items: [makeItem('a', { tags: ['x', 'y'], updatedAt: 9_000 })] };
-    const archive = makeArchive(makeCollection(), [makeItem('a', { tags: ['y', 'x'], updatedAt: 1_000 })]);
+  test('ignores timestamps and compares list values by content', () => {
+    const collection = makeCollection({ fields: [SETS] });
+    const local = { collection, items: [makeItem('a', { values: { 'f-sets': ['x', 'y'] }, updatedAt: 9_000 })] };
+    const archive = makeArchive(collection, [makeItem('a', { values: { 'f-sets': ['x', 'y'] }, updatedAt: 1_000 })]);
 
     expect(reviewImport(local, archive).unchangedCount).toBe(1);
+
+    const reordered = makeArchive(collection, [makeItem('a', { values: { 'f-sets': ['y', 'x'] } })]);
+    const review = reviewImport(local, reordered);
+    expect(describeItemChange(review.changed[0], [SETS])).toEqual(['Fields changed: Sets']);
+  });
+
+  test('notices changed list entries', () => {
+    const local = { collection: makeCollection({ fields: [SETS] }), items: [] };
+    const archive = makeArchive(makeCollection({ fields: [{ ...SETS, options: ['x', 'y', 'z'] }] }), []);
+
+    expect(reviewImport(local, archive).details?.fieldsChanged).toBe(true);
   });
 
   test('flags items edited on this device after the file version', () => {
@@ -79,24 +96,87 @@ test.describe('import review', () => {
   test('describes changes field by field', () => {
     const local = {
       collection: makeCollection(),
-      items: [makeItem('a', { title: 'Old', tags: ['keep', 'gone'], imageId: 'img-1' })],
+      items: [makeItem('a', { title: 'Old', imageId: 'img-1' })],
     };
     const archive = makeArchive(
       makeCollection(),
-      [makeItem('a', { title: 'New', description: 'Now described', tags: ['keep', 'added'], imageId: null })],
+      [makeItem('a', { title: 'New', description: 'Now described', imageId: null })],
       {},
     );
 
-    expect(describeItemChange(reviewImport(local, archive).changed[0])).toEqual([
+    expect(describeItemChange(reviewImport(local, archive).changed[0], [])).toEqual([
       'Title: "Old" → "New"',
       'Description added',
-      'Tags: +added, −gone',
       'Photo removed',
     ]);
   });
 });
 
+test.describe('import review of custom fields', () => {
+  test('finds changed field values and names them', () => {
+    const collection = makeCollection({ fields: [YEAR, BACK] });
+    const local = { collection, items: [makeItem('a', { values: { 'f-year': 1999 } })] };
+    const archive = makeArchive(collection, [makeItem('a', { values: { 'f-year': 2001 }, updatedAt: 2_000 })]);
+
+    const review = reviewImport(local, archive);
+
+    expect(review.changed[0].fields).toEqual(['values']);
+    expect(describeItemChange(review.changed[0], archive.collection.fields)).toEqual(['Fields changed: Year']);
+    expect(review.details).toBeNull();
+  });
+
+  test('reports changed fields as a details change', () => {
+    const local = { collection: makeCollection({ fields: [YEAR] }), items: [] };
+    const archive = makeArchive(makeCollection({ fields: [YEAR, BACK], updatedAt: 2_000 }), []);
+
+    const review = reviewImport(local, archive);
+
+    expect(review.details).toMatchObject({ fieldsChanged: true, nameChanged: false, photoChanged: false });
+  });
+});
+
 test.describe('import plan', () => {
+  test('keeping the local fields drops file values that do not fit them, with their photos', () => {
+    const local = {
+      collection: makeCollection({ fields: [YEAR], updatedAt: 3_000 }),
+      items: [makeItem('a', { values: { 'f-year': 1999 } })],
+    };
+    const archive = makeArchive(
+      makeCollection({ fields: [YEAR, BACK], updatedAt: 2_000 }),
+      [makeItem('a', { values: { 'f-year': 2001, 'f-back': 'img-back' }, updatedAt: 4_000 })],
+      { 'img-back': fakeImage(5) },
+    );
+    const review = reviewImport(local, archive);
+
+    const kept = planImport(review, archive, defaultImportChoices(review));
+    const taken = planImport(review, archive, FILE_WINS);
+
+    expect(kept.putCollections).toEqual([]);
+    expect(kept.putItems?.[0].values).toEqual({ 'f-year': 2001 });
+    expect(kept.putImages).toEqual([]);
+    expect(taken.putCollections?.[0].fields).toEqual([YEAR, BACK]);
+    expect(taken.putItems?.[0].values).toEqual({ 'f-year': 2001, 'f-back': 'img-back' });
+    expect(taken.putImages?.map((image) => image.id)).toEqual(['img-back']);
+  });
+
+  test('removing an image field through an import deletes its photos', () => {
+    const local = {
+      collection: makeCollection({ fields: [YEAR, BACK] }),
+      items: [makeItem('a', { values: { 'f-back': 'img-back' } }), makeItem('b', { values: { 'f-back': 'img-b' } })],
+    };
+    const archive = makeArchive(makeCollection({ fields: [YEAR], updatedAt: 2_000 }), [
+      makeItem('a', { updatedAt: 2_000 }),
+    ]);
+
+    const changes = planImport(reviewImport(local, archive), archive, FILE_WINS);
+
+    expect(changes.putItems?.map((item) => [item.id, item.values])).toEqual([
+      ['a', {}],
+      ['b', {}],
+    ]);
+    expect(changes.deleteImageIds?.sort()).toEqual(['img-b', 'img-back']);
+  });
+
   test('a new collection writes the collection, its items and their photos', () => {
     const archive = makeArchive(
       makeCollection({ imageId: 'img-c' }),

@@ -5,6 +5,9 @@ import { colors, radius, spacing } from '../../theme';
 /** Styles for the import review screen. */
 export const styles = StyleSheet.create({
   content: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
     padding: spacing.lg,
     gap: spacing.xl,
     paddingBottom: 48,
@@ -25,6 +28,21 @@ export const styles = StyleSheet.create({
   muted: {
     fontSize: 14,
     color: colors.textMuted,
+  },
+  warning: {
+    fontSize: 14,
+    color: colors.danger,
+  },
+  csvField: {
+    gap: spacing.sm,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  csvFieldName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text,
   },
   section: {
     gap: spacing.sm,
@@ -129,6 +147,41 @@ export const styles = StyleSheet.create({
   optionBody: {
     fontSize: 14,
     color: colors.textMuted,
+  },
+  input: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    fontSize: 16,
+    color: colors.text,
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  chip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  chipSelected: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  chipText: {
+    fontSize: 14,
+    color: colors.text,
+  },
+  chipTextSelected: {
+    color: colors.surface,
+    fontWeight: '600',
   },
   button: {
     backgroundColor: colors.accent,

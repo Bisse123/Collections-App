@@ -6,6 +6,8 @@ import { colors, radius, spacing } from '../../theme';
 export const styles = StyleSheet.create({
   container: {
     gap: spacing.sm,
+    width: '100%',
+    maxWidth: 320,
   },
   box: {
     width: '100%',

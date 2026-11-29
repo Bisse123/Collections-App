@@ -1,3 +1,40 @@
+/** The kinds of value a custom field can hold. */
+export type FieldType =
+  | 'singleLineText'
+  | 'multiLineText'
+  | 'number'
+  | 'date'
+  | 'boolean'
+  | 'image'
+  | 'singleSelect'
+  | 'multiSelect';
+
+/**
+ * A field the user added to a collection; every item of the collection can fill it in. Its type
+ * is fixed once the field is saved.
+ */
+export interface CustomField {
+  /** Unique id; item values are stored under it, so renaming a field keeps its values. */
+  id: string;
+  /** Display name, unique within the collection (ignoring case). */
+  name: string;
+  type: FieldType;
+  /**
+   * The entries items can pick from, in display order, for `singleSelect` and `multiSelect`
+   * fields; absent for every other type. Entries are non-blank and unique ignoring case (see
+   * `cleanOptions`).
+   */
+  options?: string[];
+}
+
+/**
+ * One item's value for a custom field. By field type: `singleLineText` and `multiLineText` hold a non-blank
+ * string, `date` a `YYYY-MM-DD` string, `number` a finite number, `boolean` true or false, `image`
+ * the id of a stored photo, `singleSelect` one of the field's options, and `multiSelect` a
+ * non-empty list of distinct options in the order they were picked.
+ */
+export type FieldValue = string | number | boolean | string[];
+
 /** A collection's own details. Its items are stored separately. */
 export interface Collection {
   /** Unique id that stays the same across devices, exports and imports. */
@@ -5,8 +42,10 @@ export interface Collection {
   name: string;
   /** Id of the collection's own photo, or null when it has none. */
   imageId: string | null;
+  /** The custom fields every item of this collection can fill in, in display order. */
+  fields: CustomField[];
   createdAt: number;
-  /** When the collection's name or photo last changed (ms since epoch). */
+  /** When the collection's name, photo or fields last changed (ms since epoch). */
   updatedAt: number;
 }
 
@@ -29,8 +68,11 @@ export interface Item {
   description: string | null;
   /** Id of the item's photo, or null when it has none. */
   imageId: string | null;
-  /** Normalized tags, see `normalizeTags`. */
-  tags: string[];
+  /**
+   * Values of the collection's custom fields, by field id. Only holds values that match a field
+   * of the collection and its type (see `cleanValues`); a field without a value is left out.
+   */
+  values: Record<string, FieldValue>;
   createdAt: number;
   /** When any of the item's fields last changed (ms since epoch). */
   updatedAt: number;
