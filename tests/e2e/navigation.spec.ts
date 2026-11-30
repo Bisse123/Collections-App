@@ -49,6 +49,7 @@ test.describe('back arrow after a reload', () => {
 
   test('saving the reloaded item form shows the collection', async ({ page }) => {
     await page.getByRole('button', { name: 'Add item' }).click();
+    await expect(page.getByLabel('Title')).toBeVisible();
     await page.reload();
     await page.getByLabel('Title').fill('Pikachu', { timeout: 30_000 });
     await saveForm(page);
@@ -72,6 +73,7 @@ test.describe('back arrow after a reload', () => {
   test('the collection form goes back to the home screen', async ({ page }) => {
     await openHome(page);
     await page.getByRole('button', { name: 'New collection' }).click();
+    await expect(page.getByLabel('Name', { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByLabel('Name', { exact: true })).toBeVisible({ timeout: 30_000 });
 
