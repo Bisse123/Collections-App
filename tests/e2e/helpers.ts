@@ -166,13 +166,17 @@ export async function openItem(page: Page, title: string): Promise<void> {
  */
 export async function stubShareSheet(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const target = window as unknown as { __sharedFile?: { name: string; bytes: number[] } };
+    const target = window as unknown as { __sharedFile?: { name: string; bytes: number[]; keys: string[] } };
     Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
     Object.defineProperty(navigator, 'share', {
       configurable: true,
-      value: async ({ files }: { files: File[] }) => {
-        const file = files[0];
-        target.__sharedFile = { name: file.name, bytes: Array.from(new Uint8Array(await file.arrayBuffer())) };
+      value: async (data: { files: File[] }) => {
+        const file = data.files[0];
+        target.__sharedFile = {
+          name: file.name,
+          bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+          keys: Object.keys(data),
+        };
       },
     });
   });
@@ -182,11 +186,12 @@ export async function stubShareSheet(page: Page): Promise<void> {
  * Exports the open collection and captures the file, whether the app downloads it (desktop) or
  * shares it (touch devices; requires `stubShareSheet`).
  * @param page The page, showing a collection.
- * @returns The exported file's name and bytes, and how it was delivered.
+ * @returns The exported file's name and bytes, how it was delivered, and for a share, the keys of
+ * the data passed to `navigator.share`.
  */
 export async function exportOpenCollection(
   page: Page,
-): Promise<{ name: string; bytes: Uint8Array; via: 'download' | 'share' }> {
+): Promise<{ name: string; bytes: Uint8Array; via: 'download' | 'share'; shareKeys?: string[] }> {
   const download = page.waitForEvent('download').then(async (file) => ({
     name: file.suggestedFilename(),
     bytes: new Uint8Array(await readFile(await file.path())),
@@ -195,8 +200,8 @@ export async function exportOpenCollection(
   const shared = page
     .waitForFunction(() => (window as unknown as { __sharedFile?: unknown }).__sharedFile)
     .then(async (handle) => {
-      const value = (await handle.jsonValue()) as { name: string; bytes: number[] };
-      return { name: value.name, bytes: new Uint8Array(value.bytes), via: 'share' as const };
+      const value = (await handle.jsonValue()) as { name: string; bytes: number[]; keys: string[] };
+      return { name: value.name, bytes: new Uint8Array(value.bytes), via: 'share' as const, shareKeys: value.keys };
     });
   download.catch(() => undefined);
   shared.catch(() => undefined);

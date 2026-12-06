@@ -15,7 +15,7 @@ export async function saveFile(fileName: string, bytes: Uint8Array, mimeType: st
   const isTouchDevice = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   if (isTouchDevice && navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: fileName });
+      await navigator.share({ files: [file] });
       return;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {

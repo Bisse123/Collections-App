@@ -141,6 +141,9 @@ test.describe('export', () => {
     await createCollection(page, 'Cards');
     const file = await exportOpenCollection(page);
     expect(file.via).toBe(isMobile ? 'share' : 'download');
+    if (isMobile) {
+      expect(file.shareKeys).toEqual(['files']);
+    }
   });
 });
 
