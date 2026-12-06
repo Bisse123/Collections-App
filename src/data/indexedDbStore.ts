@@ -15,6 +15,24 @@ interface ImageRecord {
 }
 
 /**
+ * Fills in what a collection saved before custom fields existed lacks.
+ * @param record Collection: a stored record, possibly without `fields`.
+ * @returns Collection: the record with `fields` set, an empty list when it had none.
+ */
+function upgradeCollection(record: Collection): Collection {
+  return record.fields ? record : { ...record, fields: [] };
+}
+
+/**
+ * Fills in what an item saved before custom fields existed lacks.
+ * @param record Item: a stored record, possibly without `values`.
+ * @returns Item: the record with `values` set, an empty map when it had none.
+ */
+function upgradeItem(record: Item): Item {
+  return record.values ? record : { ...record, values: {} };
+}
+
+/**
  * Wraps an IndexedDB request in a promise.
  * @param request Any IndexedDB request.
  * @returns Resolves with the request's result, or rejects with its error.
@@ -107,20 +125,23 @@ export function createIndexedDbStore(): CollectionStore {
     read<ImageRecord | undefined>(IMAGES, (store) => store.get(id));
 
   return {
-    listCollections() {
-      return read<Collection[]>(COLLECTIONS, (store) => store.getAll());
+    async listCollections() {
+      return (await read<Collection[]>(COLLECTIONS, (store) => store.getAll())).map(upgradeCollection);
     },
 
     async getCollection(id) {
-      return (await read<Collection | undefined>(COLLECTIONS, (store) => store.get(id))) ?? null;
+      const record = await read<Collection | undefined>(COLLECTIONS, (store) => store.get(id));
+      return record ? upgradeCollection(record) : null;
     },
 
-    listItems(collectionId) {
-      return read<Item[]>(ITEMS, (store) => store.index(ITEMS_BY_COLLECTION).getAll(collectionId));
+    async listItems(collectionId) {
+      const records = await read<Item[]>(ITEMS, (store) => store.index(ITEMS_BY_COLLECTION).getAll(collectionId));
+      return records.map(upgradeItem);
     },
 
     async getItem(id) {
-      return (await read<Item | undefined>(ITEMS, (store) => store.get(id))) ?? null;
+      const record = await read<Item | undefined>(ITEMS, (store) => store.get(id));
+      return record ? upgradeItem(record) : null;
     },
 
     async getImage(id): Promise<StoredImage | null> {
