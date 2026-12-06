@@ -58,6 +58,47 @@ function itemByTitle(archive: CollectionArchive, title: string) {
   return item;
 }
 
+/**
+ * Writes a collection and an item in the format the first website version saved, with tags and
+ * without custom fields, then reloads the home screen.
+ * @param page Page: showing the home screen, so the database exists.
+ * @returns Promise<void>: resolves once the home screen shows the collection.
+ */
+async function saveLegacyCollection(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('collections-app');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const transaction = db.transaction(['collections', 'items'], 'readwrite');
+          const now = Date.now();
+          transaction
+            .objectStore('collections')
+            .put({ id: 'legacy-collection', name: 'Old cards', imageId: null, createdAt: now, updatedAt: now });
+          transaction.objectStore('items').put({
+            id: 'legacy-item',
+            collectionId: 'legacy-collection',
+            title: 'Old item',
+            description: null,
+            imageId: null,
+            tags: ['rare'],
+            createdAt: now,
+            updatedAt: now,
+          });
+          transaction.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          transaction.onerror = () => reject(transaction.error);
+        };
+      }),
+  );
+  await openHome(page);
+  await expect(page.getByRole('link', { name: 'Old cards' })).toBeVisible();
+}
+
 test.describe('export', () => {
   test.beforeEach(async ({ page }) => {
     await stubShareSheet(page);
@@ -79,6 +120,21 @@ test.describe('export', () => {
       expect(image.mimeType).toBe('image/jpeg');
       expect([...image.bytes.slice(0, 2)]).toEqual([0xff, 0xd8]);
     }
+  });
+
+  test('exports and re-imports a collection saved before custom fields existed', async ({ page }) => {
+    await saveLegacyCollection(page);
+    await page.getByRole('link', { name: 'Old cards' }).click();
+    await expect(page.getByRole('link', { name: 'Old item' })).toBeVisible();
+
+    const file = await exportOpenCollection(page);
+    const archive = parseArchive(file.bytes);
+    expect(archive.collection).toMatchObject({ id: 'legacy-collection', name: 'Old cards', fields: [] });
+    expect(archive.items).toEqual([expect.objectContaining({ id: 'legacy-item', title: 'Old item', values: {} })]);
+
+    await openHome(page);
+    await chooseImportFile(page, file.name, file.bytes);
+    await expect(visibleText(page, /already up to date/)).toBeVisible();
   });
 
   test('downloads on computers and opens the share sheet on phones', async ({ page, isMobile }) => {
